@@ -1,0 +1,5 @@
+# cache-prune defaults
+dry_run: true
+max_age_days: 14
+model_cache: $HOME/.cache/huggingface
+package_cache: $HOME/.cache/pip
