@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -eu
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+. "$ROOT_DIR/lib/prune.sh"
+
+DRY_RUN="true"
+MAX_AGE_DAYS="14"
+MODEL_CACHE="$HOME/.cache/huggingface"
+PACKAGE_CACHE="$HOME/.cache/pip"
+CONFIG_FILE="$ROOT_DIR/config/cache-prune.yml"
+
+usage() {
+  cat <<'EOF'
+usage: cache-prune [options]
+
+Options:
+  --config PATH        YAML config file
+  --max-age DAYS       remove entries older than DAYS
+  --model-cache PATH   model cache root
+  --package-cache PATH package cache root
+  --dry-run            list candidates only (default)
+  --apply              delete candidates
+  -h, --help           show this help
+EOF
+}
+
+need_value() {
+  if [[ $# -lt 2 ]]; then
+    echo "missing value for $1" >&2
+    exit 2
+  fi
+}
+
+args=("$@")
+i=0
+while [[ $i -lt ${#args[@]} ]]; do
+  case "${args[$i]}" in
+    --config)
+      if [[ $((i + 1)) -ge ${#args[@]} ]]; then
+        echo "missing value for --config" >&2
+        exit 2
+      fi
+      CONFIG_FILE="${args[$((i + 1))]}"
+      i=$((i + 2))
+      ;;
+    *) i=$((i + 1)) ;;
+  esac
+done
+
+if [[ -f "$CONFIG_FILE" ]]; then
+  load_config "$CONFIG_FILE"
+elif [[ "$CONFIG_FILE" != "$ROOT_DIR/config/cache-prune.yml" ]]; then
+  echo "config not found: $CONFIG_FILE" >&2
+  exit 2
+fi
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config)
+      need_value "$@"
+      CONFIG_FILE="$2"
+      shift 2
+      ;;
+    --max-age)
+      need_value "$@"
+      MAX_AGE_DAYS="$2"
+      shift 2
+      ;;
+    --model-cache)
+      need_value "$@"
+      MODEL_CACHE="$(expand_home "$2")"
+      shift 2
+      ;;
+    --package-cache)
+      need_value "$@"
+      PACKAGE_CACHE="$(expand_home "$2")"
+      shift 2
+      ;;
+    --dry-run) DRY_RUN="true"; shift ;;
+    --apply) DRY_RUN="false"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+if ! DRY_RUN="$(normalize_bool "$DRY_RUN")"; then
+  echo "dry_run must be true or false" >&2
+  exit 2
+fi
+
+case "$MAX_AGE_DAYS" in
+  ''|*[!0-9]*) echo "max_age_days must be a positive integer" >&2; exit 2 ;;
+esac
+if [[ "$MAX_AGE_DAYS" -le 0 ]]; then
+  echo "max_age_days must be a positive integer" >&2
+  exit 2
+fi
+
+if [[ "$DRY_RUN" == "true" ]]; then
+  echo "mode: dry-run"
+else
+  echo "mode: apply"
+fi
+prune_root "model" "$MODEL_CACHE" "$MAX_AGE_DAYS" "$DRY_RUN"
+prune_root "package" "$PACKAGE_CACHE" "$MAX_AGE_DAYS" "$DRY_RUN"
+if [[ "$DRY_RUN" == "true" ]]; then
+  echo "dry-run complete; use --apply to delete"
+else
+  echo "apply complete"
+fi
